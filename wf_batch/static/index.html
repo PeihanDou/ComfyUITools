@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ComfyUI 批量任务管理</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <header class="app-header">
+        <h1>⚡ ComfyUI 批量任务管理</h1>
+        <div class="header-status">
+            <span id="comfyui-status" class="status-badge">检测中...</span>
+        </div>
+    </header>
+
+    <nav class="tab-nav">
+        <button class="tab-btn active" data-tab="workflow">① 工作流</button>
+        <button class="tab-btn" data-tab="param">② 参数设置</button>
+        <button class="tab-btn" data-tab="batch">③ 批量任务</button>
+        <button class="tab-btn" data-tab="history">④ 历史记录</button>
+    </nav>
+
+    <!-- ===== ① 工作流 ===== -->
+    <section id="tab-workflow" class="tab-content active">
+        <div class="panel">
+            <h2>选择工作流文件</h2>
+            <div class="row">
+                <select id="workflow-select">
+                    <option value="">-- 请选择工作流 JSON --</option>
+                </select>
+                <button id="btn-refresh-wf" class="btn small">刷新</button>
+                <button id="btn-load-wf" class="btn primary">加载解析</button>
+                <button id="btn-import-wf" class="btn">导入 JSON</button>
+                <input type="file" id="file-input" accept=".json" style="display:none">
+            </div>
+            <div id="wf-meta" class="wf-meta"></div>
+        </div>
+
+        <div class="panel">
+            <h2>节点结构</h2>
+            <div id="node-flow" class="node-flow"></div>
+        </div>
+    </section>
+
+    <!-- ===== ② 参数设置 ===== -->
+    <section id="tab-param" class="tab-content">
+        <div class="panel">
+            <h2>设置当前工作流的全局参数（作为默认值）</h2>
+            <div id="param-editor" class="param-editor">
+                <div class="placeholder-text">请先在"① 工作流"标签页加载工作流。</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===== ③ 批量任务 ===== -->
+    <section id="tab-batch" class="tab-content">
+        <div class="panel">
+            <h2>批量任务配置</h2>
+            <div class="row">
+                <label class="label-md">任务名称：</label>
+                <input type="text" id="batch-name" class="input-lg" placeholder="例如：SDXL探索实验">
+            </div>
+            <div class="row">
+                <label class="label-md">保存根目录：</label>
+                <input type="text" id="batch-save-base" class="input-lg" value="./batch_output">
+                <span class="text-muted small">相对路径基于脚本所在目录</span>
+            </div>
+            <div class="row">
+                <label class="label-md">ComfyUI 地址：</label>
+                <input type="text" id="batch-comfyui-host" class="input-md" value="127.0.0.1:8188">
+            </div>
+
+            <div class="row">
+                <label class="label-md">当前工作流：</label>
+                <span id="batch-current-wf" class="text-muted">未加载</span>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>分组配置</h2>
+            <p class="hint">每组指定运行范围（第几次到第几次）、该组覆盖的参数、以及保存到哪个文件夹。支持添加多组。</p>
+            <div id="group-list"></div>
+            <div class="row" style="margin-top:12px">
+                <button id="btn-add-group" class="btn">＋ 添加分组</button>
+                <button id="btn-start-batch" class="btn primary btn-lg">🚀 启动批量任务</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===== ④ 历史记录 ===== -->
+    <section id="tab-history" class="tab-content">
+        <div class="panel">
+            <h2>批量任务历史</h2>
+            <button id="btn-refresh-history" class="btn small">刷新</button>
+            <div id="history-list" class="history-list">
+                <div class="placeholder-text">暂无任务记录。</div>
+            </div>
+        </div>
+    </section>
+
+    <div id="toast" class="toast"></div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

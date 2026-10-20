@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ComfyUI 批量任务管理工具</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="app-header">
+        <h1>ComfyUI 批量任务管理工具</h1>
+        <div class="header-status">
+            <span id="comfyui-status" class="status-badge">检测中...</span>
+        </div>
+    </header>
+
+    <nav class="tab-nav">
+        <button class="tab-btn active" data-tab="workflow">工作流解析</button>
+        <button class="tab-btn" data-tab="tasks">任务队列</button>
+        <button class="tab-btn" data-tab="history">历史任务</button>
+    </nav>
+
+    <!-- ============ 工作流解析 Tab ============ -->
+    <section id="tab-workflow" class="tab-content active">
+        <div class="panel">
+            <h2>选择或导入工作流</h2>
+            <div class="row">
+                <select id="workflow-select" class="select-lg">
+                    <option value="">-- 请选择工作流文件 --</option>
+                </select>
+                <button id="btn-load-workflow" class="btn primary">加载解析</button>
+                <button id="btn-import-workflow" class="btn">从文件导入</button>
+                <input type="file" id="workflow-file-input" accept=".json" style="display:none">
+            </div>
+            <div class="hint">
+                <span>提示：可导入任意 API 格式的工作流 JSON（含保存图像节点），会自动解析每个节点的可修改参数。</span>
+            </div>
+        </div>
+
+        <div id="workflow-analysis" class="panel" style="display:none">
+            <h2>工作流结构解析</h2>
+            <div class="workflow-meta" id="workflow-meta"></div>
+            <div id="node-list"></div>
+        </div>
+    </section>
+
+    <!-- ============ 任务队列 Tab ============ -->
+    <section id="tab-tasks" class="tab-content">
+        <div class="panel">
+            <h2>创建调用任务</h2>
+            <div class="row">
+                <label>任务名称：</label>
+                <input type="text" id="task-name" placeholder="例如：batch1_实验组" class="input-md">
+            </div>
+            <div class="row">
+                <label>当前工作流：</label>
+                <span id="task-current-workflow" class="text-muted">未加载</span>
+            </div>
+
+            <div id="task-param-editor" class="param-editor-box">
+                <div class="placeholder-text">请先在工作流解析页加载工作流，才能在这里修改参数。</div>
+            </div>
+
+            <div class="row">
+                <label>保存目录（支持占位符）：</label>
+                <input type="text" id="task-save-dir" placeholder="如 ./batch1/{cfg} 或 {12.seed}" class="input-lg" value="./task_output/{12.seed}">
+            </div>
+            <div class="hint">
+                <span>保存目录支持 <code>{参数名}</code> 或 <code>{节点ID.参数名}</code> 占位符，运行时自动替换为实际值。相对路径基于 experiments 目录。</span>
+            </div>
+            <div class="row">
+                <button id="btn-submit-task" class="btn primary btn-lg">提交任务</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ 历史任务 Tab ============ -->
+    <section id="tab-history" class="tab-content">
+        <div class="panel">
+            <h2>历史任务</h2>
+            <button id="btn-refresh-tasks" class="btn small">刷新列表</button>
+            <div id="task-history-list" class="history-list"></div>
+        </div>
+    </section>
+
+    <footer class="app-footer">
+        <span>ComfyUI Bulk Runner · 不依赖第三方插件</span>
+    </footer>
+
+    <!-- 轻量提示框 -->
+    <div id="toast" class="toast"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>
