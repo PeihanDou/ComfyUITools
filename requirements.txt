@@ -1,0 +1,42 @@
+# ============================================================
+# ComfyUITools 项目依赖
+# 适用于 d:\comfyui 目录下的业务代码：
+#   - run_batch_api.py / wf_batch/   (FastAPI 批量任务工具)
+#   - script.py / t.py               (ComfyUI API 调用脚本)
+#   - theta_tuning.py                (批量参数实验工具)
+#
+# 说明：
+#   - ComfyUI 本体位于 ComfyUI/ 子目录，其依赖见
+#     ComfyUI/requirements.txt，此处不重复罗列
+#   - torch 已由本地离线 wheel 安装（Python 3.13 / CUDA 12.4）
+#   - theta_tuning.py 的评分功能依赖在文件末尾（可选）
+# ============================================================
+
+# ---------- Web 后端（run_batch_api.py / wf_batch/） ----------
+fastapi>=0.111.0
+uvicorn>=0.30.0
+pydantic>=2.0.0
+
+# ---------- HTTP / WebSocket 客户端（ComfyUI API 交互） ----------
+requests>=2.31.0
+websocket-client>=1.7.0
+
+# ---------- 图像处理与数值计算（theta_tuning.py 等） ----------
+Pillow>=10.0.0
+numpy>=1.25.0
+
+# ---------- 深度学习框架（script.py / theta_tuning.py） ----------
+# 说明：项目使用本地离线 wheel，建议离线安装，勿手动升级：
+#   torch==2.6.0+cu124
+#   torchvision==0.21.0+cu124
+#   torchaudio==2.6.0+cu124
+# （对应目录下 torch-2.6.0+cu124-*.whl 等文件）
+
+# ============================================================
+# 可选：theta_tuning.py 评分功能依赖
+#   CLIP 图文对齐评分 + Aesthetic Predictor V2.5 美学评分
+# 如不需要评分，可删除本段（需同时保持 theta_tuning.py 中
+# ENABLE_CLIP_SCORE / ENABLE_AESTHETIC_SCORE 为 False）
+# ============================================================
+transformers>=4.50.3
+aesthetic-predictor-v2-5==2024.12.18.1
