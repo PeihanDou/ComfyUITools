@@ -108,30 +108,98 @@ class ComfyUIClient:
             time.sleep(2)
         raise RuntimeError(f"等待任务 {prompt_id} 超时（>{timeout}s）")
 
-    def download_images(self, record: dict, save_dir) -> list[str]:
-        """从 history 记录中下载所有图片，保存到指定目录，返回已保存文件路径列表。"""
+    def _collect_output_images(
+        self,
+        record: dict,
+        workflow: Optional[dict] = None,
+        only_final: bool = True,
+    ) -> list[tuple[str, dict]]:
+        """从 history 记录中挑出需要保存的图片。
+
+        返回 ``[(node_id, img_info), ...]``。
+
+        - 只保留 ``type == "output"`` 的正式输出（SaveImage 节点），
+          自动过滤掉 PreviewImage 等预览节点产生的 ``type == "temp"`` 图片；
+        - 如果工作流里存在 SaveImage 节点，则进一步只取这些节点的输出；
+        - 若整个记录里没有任何正式输出（例如工作流只用了预览节点），
+          再回退为全部图片，避免一张都存不下来。
+        """
+        outputs = record.get("outputs", {}) or {}
+        items: list[tuple[str, dict]] = []
+        for node_id, node_output in outputs.items():
+            if not isinstance(node_output, dict):
+                continue
+            for img_info in node_output.get("images") or []:
+                if isinstance(img_info, dict):
+                    items.append((str(node_id), img_info))
+
+        if not items or not only_final:
+            return items
+
+        final = [it for it in items if it[1].get("type", "output") == "output"]
+        if workflow:
+            save_nodes = {
+                str(nid) for nid, nd in workflow.items()
+                if isinstance(nd, dict) and nd.get("class_type") == "SaveImage"
+            }
+            if save_nodes:
+                preferred = [it for it in final if it[0] in save_nodes]
+                if preferred:
+                    return preferred
+        if final:
+            return final
+        return items
+
+    @staticmethod
+    def _unique_target(target: Path) -> Path:
+        """若目标文件已存在，追加 _2 / _3 ... 避免覆盖。"""
+        if not target.exists():
+            return target
+        stem, suffix = target.stem, target.suffix
+        n = 2
+        while target.exists():
+            target = target.parent / f"{stem}_{n}{suffix}"
+            n += 1
+        return target
+
+    def download_images(
+        self,
+        record: dict,
+        save_dir,
+        base_name: Optional[str] = None,
+        workflow: Optional[dict] = None,
+        only_final: bool = True,
+    ) -> list[str]:
+        """从 history 记录中下载图片，保存到指定目录，返回已保存文件路径列表。
+
+        Args:
+            record: ``/history/{prompt_id}`` 返回的单个记录。
+            save_dir: 保存目录。
+            base_name: 自定义文件名（不含扩展名，通常包含时间与参数）。
+                传入时按该名字保存；一次运行有多张图时自动加 ``_2``、``_3``。
+            workflow: 提交的工作流，用于识别 SaveImage 节点、过滤预览图。
+            only_final: 为 True 时只保存正式输出，跳过 temp 预览图。
+        """
         save_dir = Path(save_dir)
         save_dir.mkdir(parents=True, exist_ok=True)
         saved = []
-        outputs = record.get("outputs", {})
-        for node_id, node_output in outputs.items():
-            if "images" in node_output:
-                for img_info in node_output["images"]:
-                    filename = img_info.get("filename", "")
-                    subfolder = img_info.get("subfolder", "")
-                    img_type = img_info.get("type", "output")
-                    try:
-                        data = self.fetch_image_data(filename, subfolder, img_type)
-                        target = save_dir / filename
-                        if target.exists():
-                            stem = target.stem
-                            suffix = target.suffix
-                            n = 2
-                            while target.exists():
-                                target = save_dir / f"{stem}_{n}{suffix}"
-                                n += 1
-                        target.write_bytes(data)
-                        saved.append(str(target))
-                    except Exception as e:
-                        saved.append(f"下载失败: {filename}: {e}")
+        images = self._collect_output_images(record, workflow=workflow, only_final=only_final)
+        total = len(images)
+        for idx, (node_id, img_info) in enumerate(images, start=1):
+            filename = img_info.get("filename", "")
+            subfolder = img_info.get("subfolder", "")
+            img_type = img_info.get("type", "output")
+            try:
+                data = self.fetch_image_data(filename, subfolder, img_type)
+                if base_name:
+                    suffix = Path(filename).suffix or ".png"
+                    stem = base_name if total == 1 else f"{base_name}_{idx}"
+                    target = save_dir / f"{stem}{suffix}"
+                else:
+                    target = save_dir / filename
+                target = self._unique_target(target)
+                target.write_bytes(data)
+                saved.append(str(target))
+            except Exception as e:
+                saved.append(f"下载失败: {filename}: {e}")
         return saved

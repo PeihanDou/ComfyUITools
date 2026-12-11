@@ -28,13 +28,13 @@ async function api(method, url, body) {
 }
 
 // ====== Tab 切换 ======
+function switchTab(name) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    document.querySelectorAll('.tab-content').forEach(s => s.classList.toggle('active', s.id === `tab-${name}`));
+}
+
 document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(s => s.classList.remove('active'));
-        btn.classList.add('active');
-        el(`tab-${btn.dataset.tab}`).classList.add('active');
-    });
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
 // ====== 健康检查 ======
@@ -298,6 +298,81 @@ function collectParamOverrides() {
     return overrides;
 }
 
+// ====== 参数设置 → 直接复制为新分组 ======
+// 只收集"新值"与原始值不同的参数，避免把整张参数表都塞进分组
+function collectChangedParamOverrides() {
+    const original = new Map();
+    (currentWorkflowInfo?.nodes || []).forEach(node => {
+        (node.inputs || []).forEach(inp => {
+            if (inp.editable) original.set(`${node.node_id}::${inp.name}`, inp.value);
+        });
+    });
+
+    const overrides = {};
+    document.querySelectorAll('#param-editor input[data-node]').forEach(inp => {
+        const nodeId = inp.dataset.node;
+        const param = inp.dataset.param;
+        let value;
+        if (inp.type === 'checkbox') {
+            value = inp.checked;
+        } else if (inp.type === 'number') {
+            const v = parseFloat(inp.value);
+            value = isNaN(v) ? inp.value : v;
+        } else {
+            value = inp.value;
+        }
+        if (!isParamChanged(original.get(`${nodeId}::${param}`), value)) return;
+        if (!overrides[nodeId]) overrides[nodeId] = {};
+        overrides[nodeId][param] = value;
+    });
+    return overrides;
+}
+
+function isParamChanged(original, current) {
+    if (typeof original === 'number' || typeof current === 'number') {
+        return Number(original) !== Number(current);
+    }
+    if (typeof original === 'boolean' || typeof current === 'boolean') {
+        return Boolean(original) !== Boolean(current);
+    }
+    return String(original ?? '') !== String(current ?? '');
+}
+
+function addGroupFromParams() {
+    if (!currentWorkflowInfo) {
+        toast('请先在"① 工作流"标签页加载工作流', 'error');
+        return;
+    }
+    const overrides = collectChangedParamOverrides();
+    if (!Object.keys(overrides).length) {
+        toast('没有检测到已修改的参数（新值需与当前值不同）', 'info');
+        return;
+    }
+
+    // 新分组接在最后一个分组之后，范围长度与上一组保持一致
+    const cards = Array.from(document.querySelectorAll('.group-card'));
+    let start = 1;
+    let end = 10;
+    if (cards.length) {
+        const last = readGroupCard(cards[cards.length - 1]);
+        const count = Math.max(last.end - last.start + 1, 1);
+        start = last.end + 1;
+        end = last.end + count;
+    }
+
+    const card = addGroupCard({
+        start,
+        end,
+        folder: `group_${cards.length + 1}_params`,
+        overrides,
+    });
+    renumberGroups();
+    switchTab('batch');
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const paramCount = Object.values(overrides).reduce((n, p) => n + Object.keys(p).length, 0);
+    toast(`已新建分组：范围 ${start}-${end}，复制了 ${paramCount} 个修改过的参数`, 'success');
+}
+
 // ====== 分组配置管理 ======
 // 收集所有可编辑参数（节点ID -> 参数名列表），用于分组配置的选择框
 function getAllEditableParams() {
@@ -313,10 +388,17 @@ function getAllEditableParams() {
 }
 
 function populateGroupOverrides(data) {
-    // 重新填充所有分组中的节点选择框
+    // 重新填充所有分组中的节点/参数选择框（保留已选值）
     if (!data) return;
     const map = getAllEditableParams();
-    document.querySelectorAll('.override-node-select').forEach(sel => {
+    document.querySelectorAll('.override-row').forEach(row => {
+        const sel = row.querySelector('.override-node-select');
+        const paramSel = row.querySelector('.override-param-select');
+        if (!sel || !paramSel) return;
+
+        const current = sel.value;
+        const currentParam = paramSel.value;
+
         sel.innerHTML = '';
         Object.keys(map).forEach(nid => {
             const opt = document.createElement('option');
@@ -324,6 +406,17 @@ function populateGroupOverrides(data) {
             opt.textContent = `#${nid} ${findNodeTitle(nid)}`;
             sel.appendChild(opt);
         });
+        if (current && map[current]) sel.value = current;
+
+        const params = map[sel.value] || [];
+        paramSel.innerHTML = '<option value="">-- 参数 --</option>';
+        params.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p;
+            opt.textContent = p;
+            paramSel.appendChild(opt);
+        });
+        if (currentParam && params.includes(currentParam)) paramSel.value = currentParam;
     });
 }
 
@@ -333,33 +426,32 @@ function findNodeTitle(nodeId) {
     return node ? node.title : '';
 }
 
-function addGroupCard() {
+function addGroupCard(preset = null) {
     groupCount++;
     const list = el('group-list');
     const map = getAllEditableParams();
+    const gid = groupCount;
 
     const card = document.createElement('div');
     card.className = 'group-card';
-    card.dataset.gid = groupCount;
-
-    let nodeOptions = '';
-    Object.keys(map).forEach(nid => {
-        nodeOptions += `<option value="${nid}">#${nid} ${escHtml(findNodeTitle(nid))}</option>`;
-    });
+    card.dataset.gid = gid;
 
     card.innerHTML = `
-        <div class="group-label">分组 ${groupCount}</div>
-        <button class="btn-remove-group" title="删除此分组">✕</button>
+        <div class="group-label">分组 ${gid}</div>
+        <div class="group-actions">
+            <button class="btn small btn-clone-group" type="button" title="复制本组全部参数配置并新增一个分组">⧉ 复制分组</button>
+            <button class="btn small btn-remove-group" type="button" title="删除此分组">✕ 删除</button>
+        </div>
         <div class="row">
             <label>运行范围：</label>
-            <input type="number" class="g-start" value="1" min="1">
+            <input type="number" class="g-start" min="1">
             <span>—</span>
-            <input type="number" class="g-end" value="10" min="1">
+            <input type="number" class="g-end" min="1">
             <span class="small text-muted">（第几次到第几次，含端点）</span>
         </div>
         <div class="row">
             <label>保存文件夹：</label>
-            <input type="text" class="g-folder" value="group_${groupCount}" placeholder="如 group_A 或 run1/{10.seed}">
+            <input type="text" class="g-folder" placeholder="如 group_A">
         </div>
         <div class="row">
             <label>节点参数覆盖：</label>
@@ -368,34 +460,124 @@ function addGroupCard() {
         <div class="group-overrides"></div>
     `;
 
+    // 运行范围 / 保存文件夹（预设值用于"复制分组"）
+    const initial = preset || {};
+    card.querySelector('.g-start').value = initial.start ?? 1;
+    card.querySelector('.g-end').value = initial.end ?? 10;
+    card.querySelector('.g-folder').value = initial.folder ?? `group_${gid}`;
+
     // 删除分组
     card.querySelector('.btn-remove-group').addEventListener('click', () => {
         card.remove();
         renumberGroups();
     });
 
-    // 添加参数覆盖行
+    // 复制分组：整套复制本组参数配置后新增一组
+    card.querySelector('.btn-clone-group').addEventListener('click', () => cloneGroupCard(card));
+
+    // 添加参数覆盖行（每次点击都取最新的工作流参数表）
     card.querySelector('.btn-add-override').addEventListener('click', () => {
-        addOverrideRow(card, map, '', '');
+        addOverrideRow(card, getAllEditableParams());
     });
 
-    // 默认添加两行空参数覆盖（方便直接使用）
-    addOverrideRow(card, map, '', '');
-    addOverrideRow(card, map, '', '');
+    // 填充参数覆盖行；没有预设时给两行空行方便直接使用
+    const presetOverrides = initial.overrides || {};
+    const pairs = [];
+    Object.keys(presetOverrides).forEach(nid => {
+        const params = presetOverrides[nid] || {};
+        Object.keys(params).forEach(p => pairs.push([nid, p, params[p]]));
+    });
+    if (pairs.length) {
+        pairs.forEach(([nid, p, v]) => addOverrideRow(card, map, nid, p, v));
+    } else {
+        addOverrideRow(card, map);
+        addOverrideRow(card, map);
+    }
 
     list.appendChild(card);
+    return card;
 }
 
-function addOverrideRow(card, map, presetNode, presetParam) {
+// ====== 分组配置读取 / 复制 ======
+
+function readGroupCard(card) {
+    const start = parseInt(card.querySelector('.g-start').value, 10) || 1;
+    const endInput = parseInt(card.querySelector('.g-end').value, 10);
+    return {
+        start,
+        end: Math.max(endInput || start, start),
+        folder: (card.querySelector('.g-folder').value || '').trim(),
+        overrides: collectCardOverrides(card),
+    };
+}
+
+function collectCardOverrides(card) {
+    const overrides = {};
+    card.querySelectorAll('.override-row').forEach(row => {
+        const nid = row.querySelector('.override-node-select').value;
+        const param = row.querySelector('.override-param-select').value;
+        if (!nid || !param) return;
+        if (!overrides[nid]) overrides[nid] = {};
+        overrides[nid][param] = coerceValue(row.querySelector('.override-value').value);
+    });
+    return overrides;
+}
+
+// 按参数类型智能转换输入框文本
+function coerceValue(raw) {
+    const val = (raw === null || raw === undefined) ? '' : String(raw).trim();
+    if (val === 'true') return true;
+    if (val === 'false') return false;
+    if (val === 'null') return null;
+    if (val !== '' && !isNaN(Number(val))) return Number(val);
+    return val;
+}
+
+function valueToText(value) {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'boolean') return value ? 'true' : 'false';
+    return String(value);
+}
+
+// 复制分组：参数配置整套复制，运行范围自动接续，避免与源分组重叠
+function cloneGroupCard(srcCard) {
+    const cfg = readGroupCard(srcCard);
+    const count = Math.max(cfg.end - cfg.start + 1, 1);
+    const preset = {
+        start: cfg.end + 1,
+        end: cfg.end + count,
+        folder: nextCopyFolderName(cfg.folder || 'group'),
+        overrides: JSON.parse(JSON.stringify(cfg.overrides)),
+    };
+    const card = addGroupCard(preset);
+    renumberGroups();
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const label = card.querySelector('.group-label').textContent;
+    toast(`已复制为${label}：范围 ${preset.start}-${preset.end}，保存到 ${preset.folder}`, 'success');
+}
+
+// 复制出的分组自动加 _copy 后缀，避免图片写进同一个目录
+function nextCopyFolderName(base) {
+    const used = new Set(
+        Array.from(document.querySelectorAll('.g-folder')).map(i => (i.value || '').trim())
+    );
+    let name = `${base}_copy`;
+    let n = 2;
+    while (used.has(name)) { name = `${base}_copy${n}`; n++; }
+    return name;
+}
+
+
+function addOverrideRow(card, map, presetNode = '', presetParam = '', presetValue = '') {
     const box = card.querySelector('.group-overrides');
-    if (!box) return;
+    if (!box) return null;
 
     const row = document.createElement('div');
     row.className = 'override-row';
 
     let nodeOptions = '';
     Object.keys(map).forEach(nid => {
-        const sel = nid === String(presetNode) ? 'selected' : '';
+        const sel = String(nid) === String(presetNode) ? 'selected' : '';
         nodeOptions += `<option value="${nid}" ${sel}>#${nid} ${escHtml(findNodeTitle(nid))}</option>`;
     });
 
@@ -406,13 +588,15 @@ function addOverrideRow(card, map, presetNode, presetParam) {
         <select class="override-param-select">
             <option value="">-- 参数 --</option>
         </select>
-        <input type="text" class="override-value" placeholder="新值" value="${escHtml(presetParam || '')}">
-        <button class="override-remove" type="button">✕</button>
+        <input type="text" class="override-value" placeholder="新值">
+        <button class="override-remove" type="button" title="删除该参数">✕</button>
     `;
 
-    // 填充参数选择框
     const nodeSel = row.querySelector('.override-node-select');
     const paramSel = row.querySelector('.override-param-select');
+    row.querySelector('.override-value').value = valueToText(presetValue);
+
+    let initialised = false;
     const refreshParams = () => {
         const nid = nodeSel.value;
         const params = map[nid] || [];
@@ -423,15 +607,18 @@ function addOverrideRow(card, map, presetNode, presetParam) {
             opt.textContent = p;
             paramSel.appendChild(opt);
         });
-        if (presetParam && params.includes(presetParam)) {
+        // 只在首次渲染时应用预设参数，之后跟随节点选择联动
+        if (!initialised && presetParam && params.includes(presetParam)) {
             paramSel.value = presetParam;
         }
+        initialised = true;
     };
     nodeSel.addEventListener('change', refreshParams);
     refreshParams();
 
     row.querySelector('.override-remove').addEventListener('click', () => row.remove());
     box.appendChild(row);
+    return row;
 }
 
 function renumberGroups() {
@@ -445,27 +632,13 @@ function renumberGroups() {
 function collectGroups() {
     const groups = [];
     document.querySelectorAll('.group-card').forEach(card => {
-        const start = parseInt(card.querySelector('.g-start').value) || 1;
-        const end = parseInt(card.querySelector('.g-end').value) || 1;
-        const folder = card.querySelector('.g-folder').value || '';
-
-        // 收集该分组的参数覆盖
-        const overrides = {};
-        card.querySelectorAll('.override-row').forEach(row => {
-            const nid = row.querySelector('.override-node-select').value;
-            const param = row.querySelector('.override-param-select').value;
-            const val = row.querySelector('.override-value').value;
-            if (nid && param) {
-                if (!overrides[nid]) overrides[nid] = {};
-                // 尝试智能转换类型
-                if (val === 'true') overrides[nid][param] = true;
-                else if (val === 'false') overrides[nid][param] = false;
-                else if (!isNaN(Number(val)) && val.trim() !== '') overrides[nid][param] = Number(val);
-                else overrides[nid][param] = val;
-            }
+        const cfg = readGroupCard(card);
+        groups.push({
+            start: cfg.start,
+            end: cfg.end,
+            overrides: cfg.overrides,
+            folder: cfg.folder,
         });
-
-        groups.push({ start, end, overrides, folder });
     });
     return groups;
 }
@@ -510,17 +683,159 @@ async function startBatch() {
     try {
         const result = await api('POST', '/api/batch/create', payload);
         toast(`批量任务已启动！批次ID: ${result.batch_id}，共 ${result.total_runs} 次`, 'success');
-        // 切换到历史页查看
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(s => s.classList.remove('active'));
-        document.querySelector('.tab-btn[data-tab="history"]').classList.add('active');
-        el('tab-history').classList.add('active');
+        // 启动进度轮询，并切换到历史页查看
+        startProgressPolling(result.batch_id);
+        switchTab('history');
         refreshHistory();
     } catch (e) {
         toast(`启动失败: ${e.message}`, 'error');
     } finally {
         el('btn-start-batch').disabled = false;
     }
+}
+
+// ====== 任务进度（进度条） ======
+let activeBatchId = null;
+let progressTimer = null;
+
+// 把秒数格式化成 00:00 / 1:02:03
+function fmtDuration(seconds) {
+    if (seconds === null || seconds === undefined || isNaN(seconds)) return '--';
+    const total = Math.max(0, Math.round(Number(seconds)));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+// 生成进度条 HTML（批量任务页和历史记录共用）
+function progressHtml(task) {
+    const p = task.progress || {};
+    const total = p.total ?? task.total_runs ?? 0;
+    const completed = p.completed ?? 0;
+    const failed = p.failed ?? 0;
+    let percent = Number(p.percent ?? (total ? completed / total * 100 : 0));
+    if (!isFinite(percent)) percent = 0;
+    percent = Math.min(100, Math.max(0, percent));
+
+    const status = task.status || 'pending';
+    const groupNo = Number(p.current_group ?? task.current_group ?? 0) + 1;
+    const runNo = p.current_run ?? task.current_run ?? 0;
+
+    const info = [
+        `<span class="progress-count">${completed}/${total}</span>`,
+        `<span class="progress-percent">${percent.toFixed(1)}%</span>`,
+    ];
+    if (status === 'running') {
+        info.push(`当前：第 ${groupNo} 组 · 第 ${runNo} 次`);
+        if (p.current_run_elapsed !== null && p.current_run_elapsed !== undefined) {
+            info.push(`本次 ${fmtDuration(p.current_run_elapsed)}`);
+        }
+    }
+    info.push(`已用时 ${fmtDuration(p.elapsed_seconds)}`);
+    if (status === 'running' && p.eta_seconds !== null && p.eta_seconds !== undefined) {
+        info.push(`预计剩余 ${fmtDuration(p.eta_seconds)}`);
+    }
+    if (failed > 0) info.push(`<span class="progress-failed">失败 ${failed}</span>`);
+
+    // 单次出图可能很久，总进度不动时用流动条表示"正在执行"
+    const runningBar = status === 'running'
+        ? '<div class="run-inprogress"><div class="indeterminate"></div></div>'
+        : '';
+
+    return `
+        <div class="progress-track">
+            <div class="progress-fill ${status}" style="width:${percent.toFixed(1)}%"></div>
+        </div>
+        ${runningBar}
+        <div class="progress-info">${info.join(' · ')}</div>
+    `;
+}
+
+function renderProgressPanel(task) {
+    const panel = el('run-progress-panel');
+    const body = el('run-progress-body');
+    if (!panel || !body) return;
+    panel.style.display = 'block';
+
+    const cancelHtml = task.status === 'running'
+        ? '<button class="btn small danger" id="btn-cancel-batch" type="button">⏹ 取消任务</button>'
+        : '';
+    body.innerHTML = `
+        <div class="progress-head">
+            <div>
+                <b>${escHtml(task.name)}</b>
+                <span class="text-muted small">批次 ${escHtml(task.batch_id)} · ${statusText(task.status)}</span>
+            </div>
+            ${cancelHtml}
+        </div>
+        ${progressHtml(task)}
+    `;
+    const btn = el('btn-cancel-batch');
+    if (btn) btn.addEventListener('click', () => cancelBatch(task.batch_id));
+}
+
+async function cancelBatch(batchId) {
+    try {
+        await api('POST', `/api/batch/${batchId}/cancel`);
+        toast('已请求取消任务', 'info');
+        pollProgress();
+        refreshHistory();
+    } catch (e) {
+        toast(`取消失败: ${e.message}`, 'error');
+    }
+}
+
+async function pollProgress() {
+    if (!activeBatchId) return;
+    try {
+        const task = await api('GET', `/api/batch/${activeBatchId}`);
+        renderProgressPanel(task);
+        if (task.status !== 'running' && task.status !== 'pending') {
+            stopProgressPolling();
+            if (task.status === 'finished') {
+                toast(`任务完成：${task.name}（共 ${task.total_runs} 次）`, 'success');
+            } else if (task.status === 'error') {
+                toast(`任务出错：${task.error_message || '详见历史记录'}`, 'error');
+            } else if (task.status === 'cancelled') {
+                toast('任务已取消', 'info');
+            }
+            refreshHistory();
+        }
+    } catch (e) {
+        stopProgressPolling();
+    }
+}
+
+function startProgressPolling(batchId) {
+    activeBatchId = batchId;
+    const panel = el('run-progress-panel');
+    if (panel) panel.style.display = 'block';
+    if (progressTimer) clearInterval(progressTimer);
+    progressTimer = setInterval(pollProgress, 1000);
+    pollProgress();
+}
+
+function stopProgressPolling() {
+    if (progressTimer) {
+        clearInterval(progressTimer);
+        progressTimer = null;
+    }
+}
+
+// 页面刷新后接续显示正在运行的任务
+async function attachRunningBatch() {
+    try {
+        const data = await api('GET', '/api/batches');
+        const tasks = data.tasks || [];
+        const running = tasks.find(t => t.status === 'running' || t.status === 'pending');
+        if (running) {
+            startProgressPolling(running.batch_id);
+        } else if (tasks.length) {
+            renderProgressPanel(tasks[0]);
+        }
+    } catch (e) { /* 忽略 */ }
 }
 
 // ====== 刷新历史 ======
@@ -540,28 +855,38 @@ async function refreshHistory() {
             const item = document.createElement('div');
             item.className = 'history-item';
 
-            const totalOk = task.results.filter(r => r.ok).length;
-            const totalFail = task.results.length - totalOk;
+            const results = task.results || [];
+            const okCount = results.filter(r => r.ok).length;
+            const failCount = results.length - okCount;
+            const cancelBtn = task.status === 'running'
+                ? `<button class="btn small danger btn-cancel-task" data-id="${task.batch_id}" type="button">取消</button>`
+                : '';
+            const timeLine = [
+                `创建: ${task.created_at}`,
+                task.started_at ? `开始: ${task.started_at}` : '',
+                task.finished_at ? `结束: ${task.finished_at}` : '',
+            ].filter(Boolean).join(' · ');
 
             item.innerHTML = `
                 <div class="history-header">
                     <div class="history-name">${escHtml(task.name)}</div>
                     <div class="history-meta">
-                        批次ID: ${task.batch_id}<br>
-                        工作流: ${escHtml(task.workflow_path)}<br>
-                        总运行: ${task.total_runs} 次 · 成功: ${totalOk} · 失败: ${totalFail}<br>
+                        批次ID: ${task.batch_id} · 工作流: ${escHtml(task.workflow_path)}<br>
+                        总运行: ${task.total_runs} 次 · 成功: ${okCount} · 失败: ${failCount}<br>
                         保存: <code>${escHtml(task.save_base)}</code><br>
-                        创建: ${task.created_at}
+                        ${timeLine}
                         ${task.error_message ? `<br><span style="color:var(--error)">错误: ${escHtml(task.error_message)}</span>` : ''}
                     </div>
+                    <div class="history-progress">${progressHtml(task)}</div>
                     <div class="history-groups">
                         ${task.groups.map(g =>
                             `<span class="history-group-item">${g.start}-${g.end} 次 → ${escHtml(g.folder)}</span>`
                         ).join('')}
                     </div>
                 </div>
-                <div>
+                <div class="history-right">
                     <span class="task-status ${task.status}">${statusText(task.status)}</span>
+                    ${cancelBtn}
                 </div>
             `;
 
@@ -585,20 +910,28 @@ document.addEventListener('DOMContentLoaded', () => {
     // 事件绑定
     el('btn-refresh-wf').addEventListener('click', refreshWorkflows);
     el('btn-load-wf').addEventListener('click', loadWorkflow);
-    el('btn-add-group').addEventListener('click', addGroupCard);
+    el('btn-add-group').addEventListener('click', () => addGroupCard());
     el('btn-start-batch').addEventListener('click', startBatch);
     el('btn-refresh-history').addEventListener('click', refreshHistory);
+    el('btn-params-to-group').addEventListener('click', addGroupFromParams);
+
+    // 历史记录中的"取消"按钮（事件委托，列表刷新后依然有效）
+    el('history-list').addEventListener('click', ev => {
+        const btn = ev.target.closest('.btn-cancel-task');
+        if (btn) cancelBatch(btn.dataset.id);
+    });
 
     installImportHandler();
 
     // 初始加载
     checkHealth();
     refreshWorkflows();
+    attachRunningBatch();
     setInterval(checkHealth, 10000);
     setInterval(() => {
-        // 如果在历史页，自动刷新
+        // 如果在历史页，自动刷新（运行中进度条实时更新）
         if (el('tab-history').classList.contains('active')) {
             refreshHistory();
         }
-    }, 3000);
+    }, 2000);
 });

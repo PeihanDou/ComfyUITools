@@ -1,0 +1,60 @@
+# =============================================================================
+#  ComfyUITools .gitignore
+#  原则：只提交源码与示例工作流；模型权重、运行时产物、本地环境一律不入库。
+# =============================================================================
+
+# ---------- Python 缓存与编译产物 ----------
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ---------- 虚拟环境 ----------
+.venv/
+venv/
+env/
+ENV/
+*.egg-info/
+build/
+dist/
+
+# ---------- 模型权重 / 离线安装包（单个文件动辄 GB 级）----------
+*.whl
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.gguf
+*.onnx
+*.tar
+*.tar.gz
+*.zip
+*.7z
+
+# ---------- 运行产物 ----------
+batch_output/
+output/
+logs/
+*.log
+t.txt
+
+# ---------- ComfyUI 本体 ----------
+# 本仓库只保留示例工作流（ComfyUI/user/default/workflows/*.json），
+# ComfyUI 的源码、模型、数据库、输出目录全部忽略。
+/ComfyUI/**
+!/ComfyUI/user/
+!/ComfyUI/user/default/
+!/ComfyUI/user/default/workflows/
+!/ComfyUI/user/default/workflows/**
+
+# ---------- 编辑器 / 操作系统 ----------
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp

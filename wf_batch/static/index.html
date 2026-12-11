@@ -47,6 +47,14 @@
     <section id="tab-param" class="tab-content">
         <div class="panel">
             <h2>设置当前工作流的全局参数（作为默认值）</h2>
+            <div class="hint">
+                修改"新值"列的输入框即可。若想把这套参数用于批量探索，可点击下方按钮：
+                只会把<b>与当前值不同</b>的参数复制为一个新的批量分组，无需重复填写。
+            </div>
+            <div class="row">
+                <button id="btn-params-to-group" class="btn primary">⧉ 用当前修改的参数新建分组</button>
+                <span class="text-muted small">新分组会自动接在已有分组之后，参数可继续微调</span>
+            </div>
             <div id="param-editor" class="param-editor">
                 <div class="placeholder-text">请先在"① 工作流"标签页加载工作流。</div>
             </div>
@@ -77,9 +85,14 @@
             </div>
         </div>
 
+        <div class="panel" id="run-progress-panel" style="display:none">
+            <h2>运行进度</h2>
+            <div id="run-progress-body"></div>
+        </div>
+
         <div class="panel">
             <h2>分组配置</h2>
-            <p class="hint">每组指定运行范围（第几次到第几次）、该组覆盖的参数、以及保存到哪个文件夹。支持添加多组。</p>
+            <p class="hint">每组指定运行范围（第几次到第几次）、该组覆盖的参数、以及保存到哪个文件夹。支持添加多组；点击分组右上角"⧉ 复制分组"可整套复制该组参数配置后再微调。</p>
             <div id="group-list"></div>
             <div class="row" style="margin-top:12px">
                 <button id="btn-add-group" class="btn">＋ 添加分组</button>

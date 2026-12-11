@@ -270,6 +270,10 @@ body {
     color: var(--text-muted);
     background: #fafbfe;
     border: 1px dashed var(--border);
+    border-radius: 8px;
+    margin-bottom: 10px;
+}
+
 /* ===== 分组配置 ===== */
 .group-card {
     border: 2px solid var(--border);
@@ -297,16 +301,19 @@ body {
 .group-card input[type="number"] { width: 70px; }
 .group-card input[type="text"] { flex: 1; min-width: 200px; }
 .btn-remove-group {
+    color: var(--error);
+}
+.btn-remove-group:hover { background: #fdeaea; border-color: var(--error); }
+.btn-clone-group { color: var(--primary-dark); }
+.btn-clone-group:hover { background: #eef3fa; }
+.group-actions {
     position: absolute;
     top: 10px;
     right: 10px;
-    background: none;
-    border: none;
-    color: var(--error);
-    font-size: 18px;
-    cursor: pointer;
+    display: flex;
+    gap: 6px;
 }
-.btn-remove-group:hover { transform: scale(1.2); }
+.group-card .group-label { padding-right: 150px; }
 .group-overrides {
     margin-top: 10px;
     border: 1px dashed var(--border);
@@ -328,6 +335,18 @@ body {
     border: 1px solid var(--border);
     border-radius: 4px;
     font-size: 12px;
+}
+.override-row select { max-width: 150px; }
+.override-row input { max-width: 240px; flex: 1; }
+.override-remove {
+    background: none;
+    border: none;
+    color: var(--error);
+    cursor: pointer;
+    font-size: 14px;
+}
+.override-remove:hover { transform: scale(1.2); }
+
 /* ===== 历史任务 ===== */
 .history-item {
     border: 1px solid var(--border);
@@ -370,6 +389,90 @@ body {
     margin: 3px;
     font-family: Consolas, monospace;
 }
+.history-progress { width: 100%; margin: 12px 0 4px; }
+.history-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+}
+
+/* ===== 进度条 ===== */
+.progress-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+.progress-track {
+    width: 100%;
+    height: 12px;
+    background: #eef1f6;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.06);
+}
+.progress-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 8px;
+    background: var(--primary);
+    transition: width .4s ease;
+}
+.progress-fill.pending { background: var(--text-muted); }
+.progress-fill.running {
+    background-image: linear-gradient(
+        45deg,
+        rgba(255,255,255,0.25) 25%, transparent 25%,
+        transparent 50%, rgba(255,255,255,0.25) 50%,
+        rgba(255,255,255,0.25) 75%, transparent 75%, transparent
+    );
+    background-size: 20px 20px;
+    animation: progress-stripes 1s linear infinite;
+}
+.progress-fill.finished { background: var(--success); }
+.progress-fill.error { background: var(--error); }
+.progress-fill.cancelled { background: var(--text-muted); }
+@keyframes progress-stripes {
+    from { background-position: 0 0; }
+    to { background-position: 20px 0; }
+}
+.progress-info {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.6;
+}
+.progress-count { color: var(--text); font-weight: 700; }
+.progress-percent { color: var(--primary); font-weight: 700; }
+.progress-failed { color: var(--error); font-weight: 600; }
+
+/* 当前单次任务的流动条（总进度不变时也能看出正在执行） */
+.run-inprogress {
+    position: relative;
+    height: 4px;
+    margin-top: 6px;
+    background: #eef1f6;
+    border-radius: 4px;
+    overflow: hidden;
+}
+.run-inprogress .indeterminate {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: 35%;
+    border-radius: 4px;
+    background: var(--primary);
+    animation: run-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes run-indeterminate {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(300%); }
+}
 
 /* ===== Toast ===== */
 .toast {
@@ -391,19 +494,4 @@ body {
 .toast.success { background: var(--success); }
 .toast.error { background: var(--error); }
 .toast.info { background: var(--primary); }
-
-}
-.override-row select { max-width: 140px; }
-.override-row input { max-width: 240px; flex: 1; }
-.override-remove {
-    background: none;
-    border: none;
-    color: var(--error);
-    cursor: pointer;
-    font-size: 14px;
-}
-
-    border-radius: 8px;
-    margin: 10px 0;
-}
 

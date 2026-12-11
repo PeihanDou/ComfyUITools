@@ -5,7 +5,10 @@
   - 参数覆盖表 overrides: {node_id: {param: value}}
   - 保存文件夹 relative_folder
 
-引擎会在后台线程中顺序执行每组任务，将图片下载到对应目录。
+引擎会在后台线程中顺序执行每组任务，将图片下载到对应目录：
+  - 文件名包含保存时间、任务名、分组/运行序号以及参数与参数值（见 naming.py）
+  - 只保存正式输出，自动跳过 PreviewImage 产生的 temp 预览图
+  - 实时记录完成数、已用时与预计剩余时间，供前端绘制进度条
 """
 
 import json
@@ -16,6 +19,7 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
+from . import naming
 from .analyzer import WorkflowAnalyzer
 from .comfy_client import ComfyUIClient
 
@@ -75,6 +79,17 @@ class BatchTask:
         self.current_group = -1
         self.results = []
         self.error_message = None
+
+        # ---- 进度统计 ----
+        self.completed_runs = 0
+        self.failed_runs = 0
+        self.current_run = 0
+        self.started_at = None
+        self.finished_at = None
+        self.started_ts = None
+        self.finished_ts = None
+        self.current_run_started_ts = None
+
         self.created_at = time.strftime("%Y-%m-%d %H:%M:%S")
 
     def _compute_total(self) -> int:
@@ -82,6 +97,43 @@ class BatchTask:
         for g in self.groups:
             total += g.end - g.start + 1
         return total
+
+    def progress_dict(self) -> dict:
+        """返回前端进度条所需的统计数据。"""
+        total = max(int(self.total_runs or 0), 0)
+        completed = int(self.completed_runs or 0)
+        if total:
+            completed = min(completed, total)
+
+        percent = round(completed / total * 100, 1) if total else 0.0
+        if self.status == "finished":
+            percent = 100.0
+
+        elapsed = 0.0
+        if self.started_ts:
+            end = self.finished_ts or time.time()
+            elapsed = max(end - self.started_ts, 0.0)
+
+        eta = None
+        if self.status == "running" and 0 < completed < total:
+            eta = round(elapsed / completed * (total - completed), 1)
+
+        current_run_elapsed = None
+        if self.status == "running" and self.current_run_started_ts:
+            current_run_elapsed = round(time.time() - self.current_run_started_ts, 1)
+
+        return {
+            "percent": percent,
+            "completed": completed,
+            "failed": int(self.failed_runs or 0),
+            "total": total,
+            "remaining": max(total - completed, 0),
+            "elapsed_seconds": round(elapsed, 1),
+            "eta_seconds": eta,
+            "current_run": self.current_run,
+            "current_run_elapsed": current_run_elapsed,
+            "current_group": self.current_group,
+        }
 
     def to_dict(self, include_workflow: bool = False) -> dict:
         d = {
@@ -93,9 +145,14 @@ class BatchTask:
             "status": self.status,
             "current_index": self.current_index,
             "current_group": self.current_group,
+            "current_run": self.current_run,
+            "completed_runs": self.completed_runs,
+            "failed_runs": self.failed_runs,
+            "progress": self.progress_dict(),
             "error_message": self.error_message,
             "created_at": self.created_at,
-            "finished_at": getattr(self, "finished_at", None),
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
             "groups": [g.to_dict() for g in self.groups],
             "results": self.results,
         }
@@ -185,6 +242,10 @@ class BatchEngine:
 
         task.status = "running"
         task.error_message = None
+        task.started_at = time.strftime("%Y-%m-%d %H:%M:%S")
+        task.started_ts = time.time()
+        task.completed_runs = 0
+        task.failed_runs = 0
 
         for gi, group in enumerate(task.groups):
             if task.status == "cancelled":
@@ -198,26 +259,29 @@ class BatchEngine:
                 if task.status == "cancelled":
                     break
                 task.current_index = run_no
-                # 进度记录
-                progress_info = {
-                    "index": run_no,
-                    "group": gi,
-                    "folder": group.folder,
-                }
+                task.current_run = run_no
+                task.current_run_started_ts = time.time()
+                run_started_ts = task.current_run_started_ts
 
                 try:
                     # 应用参数覆盖，生成实际提交的工作流
                     wf = task.analyzer.apply_overrides(task.workflow, group.overrides)
 
-                    # 可选：覆盖 SaveImage 的 filename_prefix 以便区分批次
-                    prefix = f"{task.name}_run{run_no}"
-                    save_id = None
-                    for nid, nd in wf.items():
+                    # 生成清晰的文件名：时间 + 任务 + 分组/序号 + 参数与参数值
+                    base_name = naming.build_run_name(
+                        task_name=task.name,
+                        group_no=gi + 1,
+                        run_no=run_no,
+                        workflow=wf,
+                        overrides=group.overrides,
+                    )
+
+                    # 同步覆盖所有 SaveImage 节点的 filename_prefix，
+                    # 使 ComfyUI 输出目录里的图片同样带有时间与参数信息
+                    for _, nd in wf.items():
                         if isinstance(nd, dict) and nd.get("class_type") == "SaveImage":
-                            save_id = nid
-                            break
-                    if save_id and "filename_prefix" in wf[save_id].get("inputs", {}):
-                        wf[save_id]["inputs"]["filename_prefix"] = prefix
+                            inputs = nd.setdefault("inputs", {})
+                            inputs["filename_prefix"] = base_name
 
                     # 提交到 ComfyUI
                     resp = self.client.queue_prompt(wf)
@@ -228,8 +292,13 @@ class BatchEngine:
                     # 等待执行完成
                     record = self.client.wait_for_completion(prompt_id, timeout=600)
 
-                    # 下载图片
-                    saved_files = self.client.download_images(record, save_dir)
+                    # 下载图片（只保存正式输出，自动跳过 temp 预览图）
+                    saved_files = self.client.download_images(
+                        record,
+                        save_dir,
+                        base_name=base_name,
+                        workflow=wf,
+                    )
 
                     task.results.append({
                         "index": run_no,
@@ -237,19 +306,29 @@ class BatchEngine:
                         "prompt_id": prompt_id,
                         "folder": str(save_dir),
                         "files": saved_files,
+                        "name_base": base_name,
+                        "params": naming.build_param_summary(wf, group.overrides),
+                        "duration_seconds": round(time.time() - run_started_ts, 1),
                         "ok": True,
                     })
-                except Exception as e:
+                except Exception:
+                    task.failed_runs += 1
                     task.results.append({
                         "index": run_no,
                         "group": gi,
                         "prompt_id": None,
                         "folder": str(save_dir),
                         "files": [],
+                        "duration_seconds": round(time.time() - run_started_ts, 1),
                         "ok": False,
                         "error": str(traceback.format_exc()),
                     })
+                finally:
+                    task.completed_runs += 1
+                    task.current_run_started_ts = None
 
+        task.finished_ts = time.time()
+        task.current_run_started_ts = None
         if task.status == "cancelled":
             task.status = "cancelled"
         else:
